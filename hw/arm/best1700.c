@@ -68,6 +68,7 @@
 #include "hw/sd/sd.h"
 #include "system/blockdev.h"
 #include "system/block-backend.h"
+#include "monitor/qdev.h"
 #include "hw/core/irq.h"
 #include "hw/misc/unimp.h"
 #include "chardev/char-fe.h"
@@ -1377,8 +1378,12 @@ static void best1700_init(MachineState *machine, BesImage *img,
         DeviceState *dsi = qdev_new(TYPE_BEST1700_DSI);
         DeviceState *te_split = qdev_new(TYPE_SPLIT_IRQ);
 
+        qdev_set_id(lcdc, g_strdup("best1700-lcdc"), &error_fatal);
+        qdev_set_id(dsi, g_strdup("best1700-dsi"), &error_fatal);
         qdev_prop_set_uint32(lcdc, "panel-width", board->panel_width);
         qdev_prop_set_uint32(lcdc, "panel-height", board->panel_height);
+        qdev_prop_set_uint32(lcdc, "panel-x-offset", board->panel_x_offset);
+        qdev_prop_set_uint32(lcdc, "panel-y-offset", board->panel_y_offset);
         sysbus_realize_and_unref(SYS_BUS_DEVICE(lcdc), &error_fatal);
         best1700_map(SYS_BUS_DEVICE(lcdc), 0, BEST1700_LCDC_BASE);
         sysbus_connect_irq(SYS_BUS_DEVICE(lcdc), 0,
@@ -1386,6 +1391,7 @@ static void best1700_init(MachineState *machine, BesImage *img,
 
         object_property_set_link(OBJECT(dsi), "panel", OBJECT(lcdc),
                                  &error_fatal);
+        qdev_prop_set_uint32(dsi, "panel-id", board->dsi_panel_id);
         sysbus_realize_and_unref(SYS_BUS_DEVICE(dsi), &error_fatal);
         best1700_map(SYS_BUS_DEVICE(dsi), 0, BEST1700_DSI0_BASE);
         sysbus_connect_irq(SYS_BUS_DEVICE(dsi), 0,

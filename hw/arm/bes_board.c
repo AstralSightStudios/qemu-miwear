@@ -514,6 +514,21 @@ static const BesBoard bes_boards[] = {
             { "down", Q_KEY_CODE_PGDN, 113, true },
         },
     },
+    {
+        .name = "q64gl",
+        .desc = "Xiaomi Watch Q64 (Q64GL)",
+        .chip = "best1700",
+        .product = "q64gl",
+        /* User-selected QEMU/Mirage preview canvas only: this does not
+         * establish the firmware's unobserved fallback or physical panel. */
+        .panel_width = 408,
+        .panel_height = 480,
+        .panel_x_offset = 0,
+        .panel_y_offset = 0,
+        .lcd_te_gpio = -1,
+        /* The DCS panel ID is unknown; zero leaves ID reads unanswered. */
+        .dsi_panel_id = 0,
+    },
 };
 
 /* machine-level facts of each chip (the SoCs register their code later) */

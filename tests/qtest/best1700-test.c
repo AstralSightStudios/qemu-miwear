@@ -158,6 +158,8 @@ static void test_q63_geometry_and_zero_panel_id(void)
 
     lcdc_path = qom_find_child_path(qts, LCDC_QOM_TYPE);
     dsi_path = qom_find_child_path(qts, DSI_QOM_TYPE);
+    g_assert_cmpstr(lcdc_path, ==, LCDC_QOM_ID_PATH);
+    g_assert_cmpstr(dsi_path, ==, DSI_QOM_ID_PATH);
     assert_geometry(qts, lcdc_path, 466, 466, 0, 0);
     assert_zero_panel_id_does_not_answer(qts, dsi_path);
     g_free(lcdc_path);
