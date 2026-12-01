@@ -514,6 +514,39 @@ static const BesBoard bes_boards[] = {
             { "down", Q_KEY_CODE_PGDN, 113, true },
         },
     },
+    {
+        .name = "r62",
+        .desc = "Xiaomi Watch S6 46mm (best1700)",
+        .chip = "best1700",
+        .product = "r62",
+        /* 480x480 circular AMOLED (panel.ic.RM690F0_480: DCS 0x04 = 62 01 10);
+         * TE GPIO = 84 (P10_4, sub_10DC4BA8 / hal_iomux_get_dsi_te_pin,
+         * enabled by board TE IRQ handler sub_10C32450; 27 in sub_10DEDE74
+         * is the LCDC NVIC IRQn) */
+        .panel_width = 480,
+        .panel_height = 480,
+        .dsi_panel_id = 0x100162,
+        .lcd_te_gpio = 84,
+        /* Hynitron CST9217 (cst92xx driver, hyn92xx=false) on AP I2C1 @0x5A,
+         * IRQ GPIO 86, RESET GPIO 47 (board_hynitron_setup in sub_10C40840) */
+        .touch = { .type = TYPE_HYNITRON_TS, .bus = 1, .addr = 0x5A, .irq_gpio = 86, .reset_gpio = 47, .hyn92xx = false, .part_no = 0x9217 },
+        /* NXP SN220TU on AP I2C4 @0x28, IRQ GPIO 82, VEN PMU GPIO 150,
+         * bundled firmware /vendor/nfc/sn220tu.cesfwu (03 14 C1 ...) */
+        .nfc = { TYPE_NCI_NFCC, 4, 0x28, 82 },
+        .nfc_ven_gpio = 150,
+        .nfc_rom_version = 0x03,
+        .nfc_fw_version = 0x14C1,
+        /* CW2218 fuel gauge (CW221x register map) on AP I2C0 @0x64 */
+        .gauge = { TYPE_CW2215, 0, 0x64, -1 },
+        /* SGM41551 charger on AP I2C0 @0x6B; plug detect via PMU AC_ON (163) */
+        .charger = { TYPE_SGM41551, 0, 0x6B, -1 },
+        .battery = { .pmu_ac_on = true },
+        /* Buttons (sub_10BD2418): GPIO 76 active-low, PMU GPIO 164 active-low */
+        .keys = {
+            { "home", Q_KEY_CODE_HOME, 76, true },
+            { "down", Q_KEY_CODE_PGDN, 164, true },
+        },
+    },
 };
 
 /* machine-level facts of each chip (the SoCs register their code later) */

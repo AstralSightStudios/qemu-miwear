@@ -30,7 +30,7 @@ fi
 # UART2; n67 and best1502p (p65, q65) use UART1.
 CONSOLE_UART=uart2
 case "$PROFILE-$FW" in
-    *q63*|*best1700*)
+    *q63*|*r62*|*best1700*)
         CONSOLE_UART=uart0
         ;;
     *n67*|*p65*|*q65*)

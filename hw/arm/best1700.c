@@ -790,6 +790,48 @@ static void best1700_cp_init(MachineState *machine, MemoryRegion *sysmem,
     g_cp = ARMV7M(cp);
 }
 
+/* Parse FLASH_SIZE= from a BES image's boot info block; returns 0 if absent. */
+static uint32_t best1700_bth_flash_size(const char *image, gsize len)
+{
+    uint32_t boot_info_ptr, mapped_nc;
+    uint64_t boot_off;
+    const char *p;
+
+    if (len < 64) {
+        return 0;
+    }
+    boot_info_ptr = ldl_le_p(image + 0x0C);
+    mapped_nc = ldl_le_p(image + len - 4);
+    if (boot_info_ptr < mapped_nc) {
+        return 0;
+    }
+    boot_off = (uint64_t)boot_info_ptr - mapped_nc;
+    if (boot_off >= len - 4) {
+        return 0;
+    }
+    /* Ensure NUL termination before searching the boot text */
+    if (!memchr(image + boot_off, '\0', len - 4 - boot_off)) {
+        return 0;
+    }
+    p = strstr(image + boot_off, "FLASH_SIZE=");
+    if (!p) {
+        return 0;
+    }
+    return (uint32_t)g_ascii_strtoull(p + strlen("FLASH_SIZE="), NULL, 0);
+}
+
+/* Detect BTH mask ROM revision from the veneer table at offset 0x830. */
+static uint32_t best1700_bth_rom_rev(const char *image, gsize len)
+{
+    if (len >= 0x838 && ldl_le_p(image + 0x830) == 0xF000F85F) {
+        uint32_t target = ldl_le_p(image + 0x834) & ~1u;
+        if (target == 0x03003044) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* BTHC0 与它的 NOR（见宏注释）；无 sensor 镜像则都不建 */
 static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
                               Clock *sysclk, const BesBoard *board)
@@ -802,6 +844,7 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     GError *gerr = NULL;
     DeviceState *fc, *bth, *rom;
     MemoryRegion *storage;
+    uint32_t flash_size, jedec_id, rom_rev;
 
     if (!path) {
         warn_report("best1700: no sensor hub image (vela_sensor.bin); "
@@ -812,14 +855,20 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
         error_report("best1700: %s", gerr->message);
         exit(1);
     }
-    if (len > BEST1700_BTH_FLASH_SIZE) {
+    flash_size = best1700_bth_flash_size(image, len);
+    if (!flash_size) {
+        flash_size = BEST1700_BTH_FLASH_SIZE;
+    }
+    if (len > flash_size) {
         error_report("best1700: %s is larger than the BTH flash", path);
         exit(1);
     }
+    jedec_id = flash_size <= 0x400000 ? 0xC86016 : 0xC86017;
+    rom_rev = best1700_bth_rom_rev(image, len);
 
     fc = qdev_new(TYPE_BES_FLASH);
-    qdev_prop_set_uint32(fc, "size", BEST1700_BTH_FLASH_SIZE);
-    qdev_prop_set_uint32(fc, "jedec-id", 0xC86017);
+    qdev_prop_set_uint32(fc, "size", flash_size);
+    qdev_prop_set_uint32(fc, "jedec-id", jedec_id);
     /* sensor-nor= keeps the rest of the NOR (its /misc littlefs with the
      * factory properties, see emu/mksensornor.py) across runs */
     if (BES_MACHINE(machine)->sensor_nor) {
@@ -830,7 +879,7 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     best1700_map(SYS_BUS_DEVICE(fc), 0, BEST1700_BTH_FLASH_CTRL_BASE);
     storage = bes_flash_storage(BES_FLASH(fc));
     memory_region_init_alias(&window, NULL, "best1700.bth_flash", storage, 0,
-                             BEST1700_BTH_FLASH_SIZE);
+                             flash_size);
     memory_region_add_subregion(sysmem, BEST1700_BTH_FLASH_BASE, &window);
 
     /* 本核视图：总线 + flash 的取指/数据别名 */
@@ -839,11 +888,11 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
                              0x100000000ULL);
     memory_region_add_subregion_overlap(&view, 0, &bus, 0);
     memory_region_init_alias(&code, NULL, "best1700.bth_flash_code", storage,
-                             0, BEST1700_BTH_FLASH_SIZE);
+                             0, flash_size);
     memory_region_add_subregion_overlap(&view, BEST1700_BTH_CODE_BASE, &code,
                                         1);
     memory_region_init_alias(&data, NULL, "best1700.bth_flash_data", storage,
-                             0, BEST1700_BTH_FLASH_SIZE);
+                             0, flash_size);
     memory_region_add_subregion_overlap(&view, BEST1700_BTH_DATA_BASE, &data,
                                         1);
 
@@ -852,7 +901,8 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     rom = qdev_new(TYPE_BEST1700_BTHROM);
     object_property_set_link(OBJECT(rom), "memory", OBJECT(&view),
                              &error_fatal);
-    qdev_prop_set_uint32(rom, "flash-size", BEST1700_BTH_FLASH_SIZE);
+    qdev_prop_set_uint32(rom, "flash-size", flash_size);
+    qdev_prop_set_uint32(rom, "rom-rev", rom_rev);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(rom), &error_fatal);
     memory_region_add_subregion_overlap(&view, 0x03000000,
         sysbus_mmio_get_region(SYS_BUS_DEVICE(rom), 0), 1);
@@ -956,6 +1006,20 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
             best1700_map(SYS_BUS_DEVICE(uart), 0, buarts[i].base);
             sysbus_connect_irq(SYS_BUS_DEVICE(uart), 0,
                                qdev_get_gpio_in(bth, buarts[i].irq));
+        }
+    }
+    /* BTH hal_spi table (0x2c004190 / 0x0c004190): SPI0, SPILCD, SPI1 */
+    {
+        static const uint32_t bspis[] = {
+            0x50009000, 0x50010000, 0x50011000,
+        };
+        int i;
+
+        for (i = 0; i < ARRAY_SIZE(bspis); i++) {
+            DeviceState *spi = qdev_new("pl022");
+
+            sysbus_realize_and_unref(SYS_BUS_DEVICE(spi), &error_fatal);
+            best1700_map(SYS_BUS_DEVICE(spi), 0, bspis[i]);
         }
     }
     info_report("best1700: sensor hub %s (%zu bytes) in the BTH flash",
@@ -1341,12 +1405,26 @@ static void best1700_init(MachineState *machine, BesImage *img,
 
         qdev_prop_set_uint32(DEVICE(tp), "width", board->panel_width);
         qdev_prop_set_uint32(DEVICE(tp), "height", board->panel_height);
+        if (object_property_find(OBJECT(tp), "part-no") &&
+            board->touch.part_no) {
+            qdev_prop_set_uint32(DEVICE(tp), "part-no", board->touch.part_no);
+        }
+        if (object_property_find(OBJECT(tp), "hyn92xx")) {
+            qdev_prop_set_bit(DEVICE(tp), "hyn92xx", board->touch.hyn92xx);
+        }
         i2c_slave_realize_and_unref(tp, ap_i2c_bus[board->touch.bus],
                                     &error_fatal);
         if (board->touch.irq_gpio >= 0) {
             qdev_connect_gpio_out_named(DEVICE(tp), "irq", 0,
                                         qdev_get_gpio_in(gpio,
                                                     board->touch.irq_gpio));
+        }
+        if (board->touch.reset_gpio >= 0 &&
+            board->touch.reset_gpio < BEST1700_PMU_GPIO_FIRST &&
+            qdev_get_gpio_in_named(DEVICE(tp), "reset", 0)) {
+            qdev_connect_gpio_out(gpio, board->touch.reset_gpio,
+                                  qdev_get_gpio_in_named(DEVICE(tp),
+                                                         "reset", 0));
         }
     }
 
@@ -1367,8 +1445,12 @@ static void best1700_init(MachineState *machine, BesImage *img,
         qdev_connect_gpio_out_named(DEVICE(nfc), "data-ready", 0,
                                     qdev_get_gpio_in(gpio,
                                                      board->nfc.irq_gpio));
-        qdev_connect_gpio_out(gpio, board->nfc_ven_gpio,
-                              qdev_get_gpio_in_named(DEVICE(nfc), "ven", 0));
+        if (board->nfc_ven_gpio >= 0 &&
+            board->nfc_ven_gpio < BEST1700_PMU_GPIO_FIRST) {
+            qdev_connect_gpio_out(gpio, board->nfc_ven_gpio,
+                                  qdev_get_gpio_in_named(DEVICE(nfc),
+                                                         "ven", 0));
+        }
     }
 
     /* ---- 显示：LCDC + DSI0（见宏注释），面板尺寸来自板级 profile ---- */
@@ -1376,6 +1458,8 @@ static void best1700_init(MachineState *machine, BesImage *img,
         DeviceState *lcdc = qdev_new(TYPE_BES_LCDC);
         DeviceState *dsi = qdev_new(TYPE_BEST1700_DSI);
         DeviceState *te_split = qdev_new(TYPE_SPLIT_IRQ);
+        int te_gpio = board->lcd_te_gpio >= 0 ? board->lcd_te_gpio :
+                                                BEST1700_LCD_TE_GPIO;
 
         qdev_prop_set_uint32(lcdc, "panel-width", board->panel_width);
         qdev_prop_set_uint32(lcdc, "panel-height", board->panel_height);
@@ -1386,6 +1470,9 @@ static void best1700_init(MachineState *machine, BesImage *img,
 
         object_property_set_link(OBJECT(dsi), "panel", OBJECT(lcdc),
                                  &error_fatal);
+        if (board->dsi_panel_id) {
+            qdev_prop_set_uint32(dsi, "panel-id", board->dsi_panel_id);
+        }
         sysbus_realize_and_unref(SYS_BUS_DEVICE(dsi), &error_fatal);
         best1700_map(SYS_BUS_DEVICE(dsi), 0, BEST1700_DSI0_BASE);
         sysbus_connect_irq(SYS_BUS_DEVICE(dsi), 0,
@@ -1394,9 +1481,7 @@ static void best1700_init(MachineState *machine, BesImage *img,
          * 等 TE（lcdc_wait_frame_done 的信号量由 DSI0 中断处理 post） */
         qdev_prop_set_uint32(te_split, "num-lines", 2);
         qdev_realize_and_unref(te_split, NULL, &error_fatal);
-        qdev_connect_gpio_out(te_split, 0,
-                              qdev_get_gpio_in(gpio,
-                                               BEST1700_LCD_TE_GPIO));
+        qdev_connect_gpio_out(te_split, 0, qdev_get_gpio_in(gpio, te_gpio));
         qdev_connect_gpio_out(te_split, 1,
                               qdev_get_gpio_in_named(dsi, "te", 0));
         qdev_connect_gpio_out_named(lcdc, "te", 0,
@@ -1618,12 +1703,17 @@ static void best1700_init(MachineState *machine, BesImage *img,
         for (n = 0; keys && n < BES_BOARD_MAX_KEYS && board->keys[n].name;
              n++) {
             int pin = board->keys[n].gpio;
+            qemu_irq dst;
 
-            qdev_connect_gpio_out_named(keys, "key", n,
-                pin >= BEST1700_PMU_GPIO_FIRST ?
-                qdev_get_gpio_in_named(ispi, "pmu-gpio",
-                                       pin - BEST1700_PMU_GPIO_FIRST) :
-                qdev_get_gpio_in(gpio, pin));
+            if (pin == 164) {
+                dst = qdev_get_gpio_in_named(ispi, "pwr-key", 0);
+            } else if (pin >= BEST1700_PMU_GPIO_FIRST) {
+                dst = qdev_get_gpio_in_named(ispi, "pmu-gpio",
+                                             pin - BEST1700_PMU_GPIO_FIRST);
+            } else {
+                dst = qdev_get_gpio_in(gpio, pin);
+            }
+            qdev_connect_gpio_out_named(keys, "key", n, dst);
         }
     }
 

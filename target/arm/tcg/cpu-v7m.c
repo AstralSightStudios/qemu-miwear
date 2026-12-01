@@ -235,6 +235,8 @@ static void cortex_m55_initfn(Object *obj)
     SET_IDREG(isar, ID_ISAR6, 0x00000000);
     SET_IDREG(isar, CLIDR, 0x00000000); /* caches not implemented */
     cpu->ctr = 0x8303c003;
+    /* Match CTR DminLine (32B) so HAL cache-line probes do not fall back to 16B */
+    cpu->ccsidr[0] = make_ccsidr(CCSIDR_FORMAT_LEGACY, 1, 32, 32, 0);
 }
 
 static const TCGCPUOps arm_v7m_tcg_ops = {

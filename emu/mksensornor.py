@@ -56,8 +56,10 @@ try:
 except ImportError:
     sys.exit("emu/mksensornor.py needs littlefs-python (emu/venv)")
 
-FLASH_SIZE = 0x800000
-MISC_OFFSET = 0x7800 * 256
+PROFILES = {
+    "q63": (0x800000, 0x7800 * 256),
+    "r62": (0x400000, 0x3BF0 * 256),
+}
 MISC_SIZE = 0x400 * 256
 MISC_BLOCK = 4096
 MISC_IO = 256
@@ -79,7 +81,9 @@ def misc_partition(props, block):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", default="emu/sensor-nor-q63.img")
+    ap.add_argument("--profile", choices=sorted(PROFILES), default="q63",
+                    help="board profile (sensor NOR size and bth_misc offset)")
+    ap.add_argument("--out", default=None)
     ap.add_argument("--did", default="1700000001",
                     help="ro.factory.did (decimal)")
     ap.add_argument("--psn", default="QEMU17000000000001",
@@ -129,15 +133,17 @@ def main():
             sys.exit("--prop expects KEY=VALUE, got %r" % kv)
         props.append((key, value))
 
-    image = bytearray(b"\xff" * FLASH_SIZE)
+    flash_size, misc_offset = PROFILES[args.profile]
+    out_path = args.out or ("emu/sensor-nor-%s.img" % args.profile)
+    image = bytearray(b"\xff" * flash_size)
     misc = misc_partition(props, args.block)
-    image[MISC_OFFSET:MISC_OFFSET + len(misc)] = misc
-    tmp = args.out + ".tmp"
+    image[misc_offset:misc_offset + len(misc)] = misc
+    tmp = out_path + ".tmp"
     with open(tmp, "wb") as out:
         out.write(image)
-    os.replace(tmp, args.out)
+    os.replace(tmp, out_path)
     print("%s: %d MiB sensor NOR, /misc/factory.prop at 0x%x: %s" %
-          (args.out, FLASH_SIZE >> 20, MISC_OFFSET,
+          (out_path, flash_size >> 20, misc_offset,
            ", ".join(k for k, _ in props)))
 
 

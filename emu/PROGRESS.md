@@ -199,6 +199,13 @@ AONCMU/CMU 魔术值 → UART（console, qemu chardev 直通终端）→ TIMER/S
 
 ## 7. 最新变更
 
+- **2026-12-02（r62 Xiaomi Watch S6 46mm：best1700 进开机向导，全核功耗状态与 M55 D-Cache 修复）**：
+  r62 `5.100.007`（CHIP=`best1700`）双 M55 + BTHC0 现可干净启动到 HyperOS 开机向导，零 panic：
+  ①**CPU1(cp) 空闲忙等与 20s 看门狗根治（`hw/misc/best1700_cmu.c`）**：`MCU_CMU+0x8C` 需在 bit5（`0x20`，由 TEE 写入）置位时置 bit7（`0x80`），使 TEE/AP/CP 的状态检查 `(CMU[0x8C] & 0xA0) == 0x20` 返回就绪。此前回读缺 bit7 导致 M55C1 在 `hal_sleep_enter_sleep` 放弃休眠并在 `0x100ed0` 死循环轮询，高频率锁 QEMU BQL 拖慢 CPU0 eMMC/cache 维护约 4 倍，触发 `miwear_init` 20s 看门狗超时。
+  ②**Cortex-M55 D-Cache 行大小一致（`target/arm/tcg/cpu-v7m.c`）**：`cortex_m55_initfn` 补设 `cpu->ccsidr[0]` 为 32B cache line（匹配 `CTR.DminLine=3`），消除 `up_get_dcache_linesize()` 误判 16B 引起的双倍 `DCIMVAC` MMIO 写。
+  ③**r62 板级与外设（`hw/arm/bes_board.c`、`bes_ispi.c`、`best1700_bthrom.c`、`cw2215.c` 等）**：480×480 RM690F0 DSI 面板（TE GPIO 84）、Hynitron CST9217 触摸（I2C1 @0x5A，INT 86/RST 47）、NXP SN220TU NFC（I2C4 @0x28，INT 82/VEN 150，ROM `0x03`/FW `0x14C1`）、CW2218 电量计（I2C0 @0x64）、SGM41551 充电芯片（I2C0 @0x6B）、按键 GPIO 76 / PMU GPIO 164；4 MiB BTH sensor NOR，工厂 littlefs `bth_misc` 位于 `0x3BF000`（`0x3BF0 * 256`）。
+  实测：`init state -> 5` 约 20s、`init state -> 7` 后显示 "Xiaomi HyperOS" 与下一步箭头，触摸与按键正常上报。
+
 - **2026-10-11 (5)（q66 小米手环 11：进开机向导，触摸可用）**：
   q66 4.100.177 与 p67 同为 best1503（boot info `CHIP=best1503`），差异全在板级与两处
   芯片外设行为：

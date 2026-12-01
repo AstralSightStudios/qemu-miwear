@@ -132,6 +132,7 @@ struct Best1700CmuInfo {
     hwaddr bt_clr;
     hwaddr tz_set;              /* 0: no TrustZone trigger */
     hwaddr tz_clr;
+    hwaddr clk_status_reg;      /* 0: none; MCU_CMU+0x8C bit 5 req -> bit 7 ready */
 };
 
 static const Best1700CmuPair cmu_pairs[] = {
@@ -174,6 +175,7 @@ static const Best1700CmuInfo cmu_info = {
     .bt_clr = 0x144,
     .tz_set = 0x1E4,
     .tz_clr = 0x1E8,
+    .clk_status_reg = 0x08C,
 };
 
 static const Best1700CmuPair aoncmu_pairs[] = {
@@ -439,6 +441,13 @@ static uint64_t best1700_cmu_read(void *opaque, hwaddr offset, unsigned size)
 
         v = (req & MAKE_64BIT_MASK(0, 25)) |
             ((req & ~MAKE_64BIT_MASK(0, 25)) << 1);
+    } else if (info->clk_status_reg && offset == info->clk_status_reg) {
+        /* MCU_CMU+0x8C: TEE sets bit 5 (0x20); TEE/AP/CP poll (val & 0xA0) == 0x20
+         * before entering WFI/sleep, so acknowledge bit 5 with ready bit 7. */
+        v = s->regs[offset / 4];
+        if (v & (1u << 5)) {
+            v |= (1u << 7);
+        }
     } else {
         v = s->regs[offset / 4];
     }
