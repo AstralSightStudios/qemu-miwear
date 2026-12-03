@@ -394,8 +394,25 @@ static void best1503_init(MachineState *machine, BesImage *img,
         sysbus_realize_and_unref(SYS_BUS_DEVICE(fc), &error_fatal);
         sysbus_mmio_map(SYS_BUS_DEVICE(fc), 0, BEST1503_FLASH_CTRL_BASE);
 
-        memcpy(bes_flash_data(BES_FLASH(fc)) + g_img->ota_code_offset,
-               g_img->data, g_img->size);
+        /* Seed the AP firmware into NOR on first boot (or when switching to a
+         * different firmware image); preserve the existing NOR AP image across
+         * reboots of the same firmware so runtime NOR writes (such as pinned
+         * start / Solidify) survive reboot just like real hardware. */
+        {
+            uint8_t *ap_slot = bes_flash_data(BES_FLASH(fc)) + g_img->ota_code_offset;
+            bool same_fw = g_img->size >= 384 &&
+                memcmp(ap_slot, g_img->data, 64) == 0 &&
+                memcmp(ap_slot + g_img->size - 256,
+                       g_img->data + g_img->size - 256, 256) == 0;
+            if (!same_fw) {
+                memcpy(ap_slot, g_img->data, g_img->size);
+                bes_flash_sync_range(BES_FLASH(fc), g_img->ota_code_offset,
+                                     g_img->size);
+            } else {
+                info_report("bes.flash: preserving existing AP image in NOR "
+                            "(runtime flash writes retained)");
+            }
+        }
 
         memory_region_init_alias(&flash, NULL, "best1503.flash_xip",
                                  bes_flash_storage(BES_FLASH(fc)), 0,

@@ -375,6 +375,87 @@ static void bes_flash_respond_reg(BesFlashState *s, const uint8_t *data,
     }
 }
 
+/* Live write-through of a modified NOR range to the backing file so sudden
+ * resets or crashes preserve exact real-hardware flash state (e.g. 0xFF after
+ * an erase before program). */
+void bes_flash_sync_range(BesFlashState *s, uint32_t offset, uint32_t len)
+{
+    if (!s->nor_fp || offset >= s->size || len == 0) {
+        return;
+    }
+    len = MIN(len, s->size - offset);
+    if (fseeko(s->nor_fp, offset, SEEK_SET) == 0) {
+        if (fwrite(s->storage + offset, 1, len, s->nor_fp) != len) {
+            warn_report("bes.flash: short write-through at 0x%x+%u",
+                        offset, len);
+        }
+        fflush(s->nor_fp);
+    }
+}
+
+/* GD25LQ64C status-register block protection model (SR1 BP2..0/TB/SEC, SR2 CMP).
+ * Scales proportionally in dual-chip mode (matching BES norflash_api_protection_bp_init). */
+static bool bes_flash_addr_protected(BesFlashState *s, uint32_t addr, uint32_t len)
+{
+    uint32_t bp = (s->sr >> 2) & 0x7;
+    bool tb = (s->sr >> 5) & 1;
+    bool sec = (s->sr >> 6) & 1;
+    bool cmp = (s->sr2 >> 6) & 1;
+    uint32_t prot_size = 0;
+    uint32_t lo = 0, hi = 0;
+    uint32_t end;
+
+    if (len == 0 || addr >= s->size) {
+        return false;
+    }
+    end = addr + MIN(len, s->size - addr);
+
+    if (bp == 0) {
+        prot_size = 0;
+    } else if (bp == 7) {
+        prot_size = s->size;
+    } else if (!sec) {
+        /* 64 KiB blocks per die (128 KiB dual-chip): 1/64 .. 1/2 of chip */
+        prot_size = (s->size >> 6) << (bp - 1);
+        if (prot_size > s->size) {
+            prot_size = s->size;
+        }
+    } else {
+        /* 4 KiB sectors per die (8 KiB dual-chip): 1, 2, 4, 8 sectors */
+        uint32_t unit = bes_flash_dual(s) ? 8192 : 4096;
+        uint32_t shift = MIN(bp - 1, 3u);
+        prot_size = unit << shift;
+    }
+
+    if (prot_size == 0) {
+        lo = 0;
+        hi = 0;
+    } else if (prot_size >= s->size) {
+        lo = 0;
+        hi = s->size;
+    } else if (tb) {
+        /* bottom protected */
+        lo = 0;
+        hi = prot_size;
+    } else {
+        /* top protected */
+        lo = s->size - prot_size;
+        hi = s->size;
+    }
+
+    if (!cmp) {
+        return hi > lo && addr < hi && end > lo;
+    }
+    /* CMP=1 complements the protected region: everything outside [lo, hi) is protected */
+    if (lo == 0 && hi == s->size) {
+        return false;
+    }
+    if (lo == hi) {
+        return true;
+    }
+    return addr < lo || end > hi;
+}
+
 /* erase helper: dual-chip doubles the logical erase granule
  * (norflash_drv.c:996-1013 total/page x2; erase reaches both dies) */
 static void bes_flash_erase(BesFlashState *s, uint32_t addr, uint32_t size)
@@ -386,7 +467,17 @@ static void bes_flash_erase(BesFlashState *s, uint32_t addr, uint32_t size)
         return;
     }
     if (base < s->size) {
-        memset(s->storage + base, 0xFF, MIN(gran, s->size - base));
+        uint32_t len = MIN(gran, s->size - base);
+        if (bes_flash_addr_protected(s, base, len)) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "bes.flash: blocked erase at 0x%x+0x%x "
+                          "(SR1=0x%02x SR2=0x%02x)\n",
+                          base, len, s->sr, s->sr2);
+            s->sr &= ~FLASH_SR_WEL;
+            return;
+        }
+        memset(s->storage + base, 0xFF, len);
+        bes_flash_sync_range(s, base, len);
     }
     s->sr &= ~FLASH_SR_WEL;
 }
@@ -394,16 +485,41 @@ static void bes_flash_erase(BesFlashState *s, uint32_t addr, uint32_t size)
 /* execute a pending page-program once the full page has been collected.
  * Real hardware streams TX FIFO bytes over SPI while the CPU keeps
  * refilling (norflash_drv.c:2668-2674), so the program command only
- * completes after BLOCK_SIZE bytes. */
+ * completes after BLOCK_SIZE bytes. Enforces real NOR 256B/512B page
+ * boundary wraparound and status-register block protection. */
 static void bes_flash_do_program(BesFlashState *s)
 {
-    uint32_t n, i;
+    uint32_t page_size = bes_flash_dual(s) ? 512 : 256;
+    uint32_t page_base = s->pp_addr & ~(page_size - 1);
+    uint32_t page_off = s->pp_addr & (page_size - 1);
+    uint32_t i;
 
-    if ((s->sr & FLASH_SR_WEL) && s->pp_addr < s->size) {
-        n = MIN(s->pp_total, s->size - s->pp_addr);
-        for (i = 0; i < n; i++) {
-            s->storage[s->pp_addr + i] &= s->txfifo[i];
+    if ((s->sr & FLASH_SR_WEL) && s->pp_addr < s->size && s->pp_total > 0) {
+        if (page_off + s->pp_total > page_size) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "bes.flash: page-program crosses %uB page boundary "
+                          "(addr=0x%x len=%u), wrapping like real NOR\n",
+                          page_size, s->pp_addr, s->pp_total);
         }
+        if (bes_flash_addr_protected(s, page_base,
+                                     MIN(page_size, s->size - page_base))) {
+            qemu_log_mask(LOG_GUEST_ERROR,
+                          "bes.flash: blocked program at 0x%x+%u "
+                          "(SR1=0x%02x SR2=0x%02x)\n",
+                          s->pp_addr, s->pp_total, s->sr, s->sr2);
+            s->sr &= ~FLASH_SR_WEL;
+            s->pp_active = false;
+            s->tx_cnt = 0;
+            return;
+        }
+        for (i = 0; i < s->pp_total; i++) {
+            uint32_t dst = page_base + ((page_off + i) & (page_size - 1));
+            if (dst < s->size) {
+                s->storage[dst] &= s->txfifo[i];
+            }
+        }
+        bes_flash_sync_range(s, page_base,
+                             MIN(page_size, s->size - page_base));
         s->sr &= ~FLASH_SR_WEL;
     }
     s->pp_active = false;
@@ -500,27 +616,36 @@ static void bes_nor_exec(BesFlashState *s, uint8_t cmd, uint32_t addr,
     case FLASH_CMD_CHIP_ERASE:
     case FLASH_CMD_CHIP_ERASE2:
         if (s->sr & FLASH_SR_WEL) {
-            memset(s->storage, 0xFF, s->size);
+            if (!bes_flash_addr_protected(s, 0, s->size)) {
+                memset(s->storage, 0xFF, s->size);
+                bes_flash_sync_range(s, 0, s->size);
+            }
             s->sr &= ~FLASH_SR_WEL;
         }
         break;
     case FLASH_CMD_WRITE_SR:
         /* 0x01 writes SR1 and, when two bytes are queued, SR2 as well
-         * (GD25Q32C sequential status write; drv_norflash_write_status
-         * sets QE in SR2 bit1 via a 2-byte write) */
-        if (s->tx_cnt > 0) {
-            s->sr = s->txfifo[0] & ~FLASH_SR_WIP;
+         * (GD25Q32C sequential status write; requires WREN or volatile SR EN). */
+        if (s->tx_cnt > 0 && ((s->sr & FLASH_SR_WEL) || s->volatile_sr_en)) {
+            s->sr = s->txfifo[0] & ~(FLASH_SR_WIP | FLASH_SR_WEL);
             if (s->tx_cnt > 1) {
                 s->sr2 = s->txfifo[1];
             }
-            s->tx_cnt = 0;
         }
+        s->sr &= ~FLASH_SR_WEL;
+        s->volatile_sr_en = false;
+        s->tx_cnt = 0;
         break;
     case FLASH_CMD_WRITE_SR2:
-        if (s->tx_cnt > 0) {
+        if (s->tx_cnt > 0 && ((s->sr & FLASH_SR_WEL) || s->volatile_sr_en)) {
             s->sr2 = s->txfifo[0];
-            s->tx_cnt = 0;
         }
+        s->sr &= ~FLASH_SR_WEL;
+        s->volatile_sr_en = false;
+        s->tx_cnt = 0;
+        break;
+    case FLASH_CMD_VOLATILE_SR_EN:
+        s->volatile_sr_en = true;
         break;
     case FLASH_CMD_DEEP_POWERDOWN:
     case FLASH_CMD_RELEASE_DP:
@@ -530,7 +655,6 @@ static void bes_nor_exec(BesFlashState *s, uint8_t cmd, uint32_t addr,
     case FLASH_CMD_SET_BURST_WRAP:
     case FLASH_CMD_ENABLE_RESET:
     case FLASH_CMD_RESET:
-    case FLASH_CMD_VOLATILE_SR_EN:
     case FLASH_CMD_PE_SUSPEND:
     case FLASH_CMD_PE_RESUME:
     case FLASH_CMD_ENTER_4BYTE:
@@ -1013,24 +1137,19 @@ static void bes_flash_shutdown(Notifier *n, void *opaque)
 {
     /* opaque is the ShutdownCause, not the device owning this notifier. */
     BesFlashState *s = container_of(n, BesFlashState, shutdown_notifier);
-    FILE *fp;
 
     if (!s->image) {
         return;
     }
-    fp = fopen(s->image, "r+b");
-    if (!fp) {
-        fp = fopen(s->image, "wb");
+    if (s->nor_fp) {
+        rewind(s->nor_fp);
+        if (fwrite(s->storage, 1, s->size, s->nor_fp) != s->size) {
+            warn_report("bes.flash: short writeback to '%s'", s->image);
+        }
+        fflush(s->nor_fp);
+        fclose(s->nor_fp);
+        s->nor_fp = NULL;
     }
-    if (!fp) {
-        warn_report("bes.flash: cannot open image '%s' for writeback",
-                    s->image);
-        return;
-    }
-    if (fwrite(s->storage, 1, s->size, fp) != s->size) {
-        warn_report("bes.flash: short writeback to '%s'", s->image);
-    }
-    fclose(fp);
 }
 
 /* open (or create erased) the NAND backing file */
@@ -1132,16 +1251,23 @@ static void bes_flash_realize(DeviceState *dev, Error **errp)
     s->storage = memory_region_get_ram_ptr(&s->storage_mr);
     memset(s->storage, 0xFF, s->size);
 
-    /* optional backing image: load content, write back on shutdown */
+    /* optional backing image: load content, keep open for live write-through */
     if (s->image) {
-        fp = fopen(s->image, "rb");
+        fp = fopen(s->image, "r+b");
         if (fp) {
             size_t got = fread(s->storage, 1, s->size, fp);
-
-            fclose(fp);
             info_report("bes.flash: loaded 0x%zx/0x%x bytes from '%s'",
                         got, s->size, s->image);
+            s->nor_fp = fp;
         } else {
+            fp = fopen(s->image, "w+b");
+            if (fp) {
+                if (fwrite(s->storage, 1, s->size, fp) != s->size) {
+                    warn_report("bes.flash: short init write to '%s'", s->image);
+                }
+                fflush(fp);
+                s->nor_fp = fp;
+            }
             info_report("bes.flash: image '%s' not found, starting erased",
                         s->image);
         }
@@ -1159,6 +1285,7 @@ static void bes_flash_reset(DeviceState *dev)
     s->rx_cnt = 0;
     s->rx_pos = 0;
     s->pp_active = false;
+    s->volatile_sr_en = false;
     s->sr = 0;
     s->sr2 = 0;
     bes_nand_feature_reset(s);
