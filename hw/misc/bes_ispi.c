@@ -140,7 +140,8 @@ static void bes_ispi_tx(BesIspiState *s, uint32_t value, unsigned size)
                             reg == PMU_REG_GPIO_IN1)) {
                     v = s->pmu_gpio_in >> (reg == PMU_REG_GPIO_IN1 ? 16 : 0);
                 } else if (ISPI_CS(s) == ISPI_CS_PMU && reg == 0x5E) {
-                    v = (v & ~4) | (s->ac_on ? 4 : 0);
+                    v = (v & ~0x204) | (s->ac_on ? 4 : 0) |
+                        (s->pwr_key ? 0x200 : 0);
                 } else if (ISPI_CS(s) == ISPI_CS_PMU &&
                            (reg == PMU_REG_GPIO_IRQ0 ||
                             reg == PMU_REG_GPIO_IRQ1)) {
@@ -297,6 +298,12 @@ static void bes_ispi_ac_on(void *opaque, int n, int level)
     BES_ISPI(opaque)->ac_on = level;
 }
 
+/* hal_gpio 164 is active-low (bit 9 of PMU reg 0x5E, inverted by ROM) */
+static void bes_ispi_pwr_key(void *opaque, int n, int level)
+{
+    BES_ISPI(opaque)->pwr_key = !level;
+}
+
 static void bes_ispi_realize(DeviceState *dev, Error **errp)
 {
     BesIspiState *s = BES_ISPI(dev);
@@ -307,6 +314,7 @@ static void bes_ispi_realize(DeviceState *dev, Error **errp)
     qdev_init_gpio_in_named(dev, bes_ispi_pmu_gpio_in, "pmu-gpio",
                             BES_ISPI_PMU_GPIOS);
     qdev_init_gpio_in_named(dev, bes_ispi_ac_on, "ac-on", 1);
+    qdev_init_gpio_in_named(dev, bes_ispi_pwr_key, "pwr-key", 1);
     qdev_init_gpio_out_named(dev, &s->pmu_irq, "pmu-irq", 1);
 }
 

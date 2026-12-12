@@ -39,6 +39,7 @@
 #include "hw/core/cpu.h"
 #include "hw/misc/bes_psc.h"
 #include "target/arm/arm-powerctl.h"
+#include "target/arm/cpu.h"
 #include "trace.h"
 
 #define PSC_KEY                 0xCAFE
@@ -51,6 +52,16 @@
 /* PSC power-up latency is not modelled; poll for wake-ups this often */
 #define PSC_WAKE_POLL_NS        (100 * SCALE_US)
 
+/* Real BES1503 wakes from power-gated sleep into its SRAM context-restore
+ * vector before unmasked IRQs are taken (so CPACR/FPU and saved stack/PRIMASK
+ * are restored first). Mask PRIMASK right after cpu_reset until the wake
+ * handler executes `msr primask, r0`. */
+static void bes_psc_wake_mask_irq(CPUState *cs, run_on_cpu_data data)
+{
+    ARMCPU *cpu = ARM_CPU(cs);
+    cpu->env.v7m.primask[M_REG_S] = 1;
+}
+
 static void bes_psc_wake_poll(void *opaque)
 {
     BesPscState *s = opaque;
@@ -59,6 +70,7 @@ static void bes_psc_wake_poll(void *opaque)
     if (cpu_test_interrupt(cs, CPU_INTERRUPT_HARD) &&
         arm_set_cpu_on_and_reset(PSC_MCU_CPUID) ==
             QEMU_ARM_POWERCTL_RET_SUCCESS) {
+        async_run_on_cpu(cs, bes_psc_wake_mask_irq, RUN_ON_CPU_NULL);
         trace_bes_psc_mcu_power(true);
         s->mcu_off = false;
         return;

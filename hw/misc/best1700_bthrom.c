@@ -63,8 +63,9 @@ typedef enum {
 } RomKind;
 
 enum {
-    F_MEMSET = 1, F_MEMCHR, F_MEMCPY, F_MEMMOVE, F_STRCMP, F_STRLEN,
-    F_TRACE, F_MS_TO_TICKS, F_US_TO_TICKS, F_DELAY, F_FLASH_SIZE,
+    F_MEMSET = 1, F_MEMCHR, F_MEMCPY, F_MEMMOVE, F_MEMCMP,
+    F_STRCMP, F_STRNCMP, F_STRLEN, F_STRNLEN, F_STRCPY, F_STRCHR, F_STRRCHR,
+    F_STRCHRNUL, F_TRACE, F_MS_TO_TICKS, F_US_TO_TICKS, F_DELAY, F_FLASH_SIZE,
     F_XTAL_HZ, F_SYSTICK_HZ, F_SLOW_CALIB, F_FLASH_GEOMETRY,
     F_OTHER,
 };
@@ -130,6 +131,75 @@ static const RomEntry rom_entries[] = {
     { 0x03005e08, ROM_HC, F_OTHER, "cb_03005e08" },
 };
 
+/*
+ * Revision-1 BTH mask ROM (observed in r62 vela_sensor.bin, 4 MiB flash,
+ * METAL_ID 1; entry points derived from the firmware's 0x03xxxxxx veneers).
+ */
+static const RomEntry rom_entries_v1[] = {
+    { 0x03000440, ROM_HC, F_MEMCHR, "memchr" },
+    { 0x030004e0, ROM_HC, F_MEMCPY, "memcpy" },
+    { 0x03000634, ROM_HC, F_MEMSET, "memset" },
+    { 0x030006e0, ROM_HC, F_MEMMOVE, "memmove" },
+    { 0x03000754, ROM_HC, F_MEMCMP, "memcmp" },
+    { 0x030007c0, ROM_HC, F_STRCMP, "strcmp" },
+    { 0x0300097c, ROM_HC, F_STRCPY, "strcpy" },
+    { 0x03000ac0, ROM_HC, F_STRLEN, "strlen" },
+    { 0x03000b9c, ROM_HC, F_STRCHR, "strchr" },
+    { 0x03000c20, ROM_HC, F_STRRCHR, "strrchr" },
+    { 0x03000cac, ROM_HC, F_STRNCMP, "strncmp" },
+    { 0x03000d40, ROM_HC, F_STRNLEN, "strnlen" },
+    { 0x03000da8, ROM_HC, F_STRCHRNUL, "strchrnul" },
+    { 0x030012c8, ROM_HC, F_FLASH_GEOMETRY, "hal_norflash_get_geometry" },
+    { 0x0300172c, ROM_HC, F_OTHER, "rom_0300172c" },
+    { 0x03001748, ROM_HC, F_OTHER, "rom_03001748" },
+    { 0x03001784, ROM_HC, F_FLASH_SIZE, "hal_norflash_get_size" },
+    { 0x03001794, ROM_HC, F_OTHER, "hal_norflash_open" },
+    { 0x03002bd4, ROM_HC, F_TRACE, "hal_trace_printf" },
+    { 0x03002c50, ROM_INT_LOCK, 0, "int_lock" },
+    { 0x03002c5e, ROM_INT_UNLOCK, 0, "int_unlock" },
+    { 0x03002c68, ROM_HC, F_OTHER, "rom_03002c68" },
+    { 0x03002c74, ROM_HC, F_OTHER, "rom_03002c74" },
+    { 0x03002c98, ROM_HC, F_OTHER, "rom_03002c98" },
+    { 0x03002ff8, ROM_INT_LOCK, 0, "lock" },
+    { 0x03003020, ROM_INT_UNLOCK, 0, "unlock" },
+    { 0x03003044, ROM_RET, 0, "init_a" },
+    { 0x03003046, ROM_RET, 0, "init_b" },
+    { 0x03003138, ROM_HC, F_XTAL_HZ, "hal_cmu_get_crystal_freq" },
+    { 0x03003140, ROM_HC, F_SYSTICK_HZ, "hal_sys_timer_systick_hz" },
+    { 0x03003148, ROM_HC, F_OTHER, "rom_03003148" },
+    { 0x0300315a, ROM_RET0, 0, "hal_sleep_check" },
+    { 0x030031b0, ROM_HC, F_OTHER, "rom_030031b0" },
+    { 0x030032c0, ROM_TIMER_GET, 0, "hal_sys_timer_get" },
+    { 0x030032cc, ROM_HC, F_OTHER, "rom_030032cc" },
+    { 0x030032d8, ROM_HC, F_DELAY, "hal_sys_timer_delay" },
+    { 0x030032ec, ROM_HC, F_DELAY, "delay_us" },
+    { 0x03003478, ROM_HC, F_OTHER, "rom_03003478" },
+    { 0x030034ac, ROM_HC, F_MS_TO_TICKS, "ms_to_ticks" },
+    { 0x030034e0, ROM_HC, F_US_TO_TICKS, "us_to_ticks" },
+    { 0x0300351c, ROM_HC, F_OTHER, "rom_0300351c" },
+    { 0x03004b4c, ROM_HC, F_OTHER, "rom_03004b4c" },
+    { 0x03004cbc, ROM_HC, F_OTHER, "norflash_api_register" },
+    { 0x030050b8, ROM_HC, F_OTHER, "rom_030050b8" },
+    { 0x03005118, ROM_HC, F_OTHER, "rom_03005118" },
+    { 0x03005124, ROM_HC, F_OTHER, "rom_03005124" },
+    { 0x03005150, ROM_HC, F_OTHER, "rom_03005150" },
+    { 0x0300533c, ROM_HC, F_OTHER, "rom_0300533c" },
+    { 0x03006454, ROM_HC, F_SLOW_CALIB, "slow_timer_calib" },
+    { 0x030064bc, ROM_HC, F_DELAY, "delay_us2" },
+    { 0x030066fc, ROM_WFI, 0, "hal_sleep_enter" },
+};
+
+static const RomEntry *bthrom_entries(const Best1700BthRomState *s,
+                                      size_t *count)
+{
+    if (s->rom_rev == 1) {
+        *count = ARRAY_SIZE(rom_entries_v1);
+        return rom_entries_v1;
+    }
+    *count = ARRAY_SIZE(rom_entries);
+    return rom_entries;
+}
+
 /* ---- Thumb encoding ---- */
 
 static void rom_put16(uint8_t *rom, uint32_t off, uint16_t hw)
@@ -162,6 +232,8 @@ static void rom_put_ldr_lit(uint8_t *rom, uint32_t off, int rt, uint32_t lit)
 static void bthrom_build(Best1700BthRomState *s, uint8_t *rom)
 {
     uint32_t d = ROM_DISPATCH;
+    size_t n;
+    const RomEntry *entries = bthrom_entries(s, &n);
     unsigned i;
 
     for (i = 0; i < ROM_SIZE; i += 2) {
@@ -186,8 +258,8 @@ static void bthrom_build(Best1700BthRomState *s, uint8_t *rom)
     rom_put16(rom, d + 0x0E, 0xBF00);
     stl_le_p(rom + d + 0x10, s->hc_base);
 
-    for (i = 0; i < ARRAY_SIZE(rom_entries); i++) {
-        const RomEntry *e = &rom_entries[i];
+    for (i = 0; i < n; i++) {
+        const RomEntry *e = &entries[i];
         uint32_t off = e->addr - s->rom_base;
 
         switch (e->kind) {
@@ -413,14 +485,16 @@ static void bthrom_trace(Best1700BthRomState *s, uint32_t args)
 
 static void bthrom_call(Best1700BthRomState *s, unsigned idx)
 {
+    size_t n_entries;
+    const RomEntry *entries = bthrom_entries(s, &n_entries);
     const RomEntry *e;
     uint32_t a = s->args, r0, r1, r2;
     uint32_t ret = 0;
 
-    if (idx >= ARRAY_SIZE(rom_entries)) {
+    if (idx >= n_entries) {
         return;
     }
-    e = &rom_entries[idx];
+    e = &entries[idx];
     r0 = g_ld32(s, a);
     r1 = g_ld32(s, a + 4);
     r2 = g_ld32(s, a + 8);
@@ -460,6 +534,19 @@ static void bthrom_call(Best1700BthRomState *s, unsigned idx)
         }
         break;
     }
+    case F_MEMCMP: {
+        uint32_t i;
+
+        for (i = 0; i < r2; i++) {
+            uint8_t b0 = g_ld8(s, r0 + i), b1 = g_ld8(s, r1 + i);
+
+            if (b0 != b1) {
+                ret = (uint32_t)((int)b0 - (int)b1);
+                break;
+            }
+        }
+        break;
+    }
     case F_STRCMP: {
         uint32_t i;
 
@@ -473,9 +560,90 @@ static void bthrom_call(Best1700BthRomState *s, unsigned idx)
         }
         break;
     }
+    case F_STRNCMP: {
+        uint32_t i;
+
+        for (i = 0; i < r2; i++) {
+            uint8_t c0 = g_ld8(s, r0 + i), c1 = g_ld8(s, r1 + i);
+
+            if (c0 != c1 || !c0) {
+                ret = (uint32_t)((int)c0 - (int)c1);
+                break;
+            }
+        }
+        break;
+    }
     case F_STRLEN:
         ret = g_strlen(s, r0);
         break;
+    case F_STRNLEN: {
+        uint32_t n = 0;
+
+        while (n < r1 && g_ld8(s, r0 + n)) {
+            n++;
+        }
+        ret = n;
+        break;
+    }
+    case F_STRCPY: {
+        uint32_t i = 0;
+        uint8_t c;
+
+        do {
+            c = g_ld8(s, r1 + i);
+            g_write(s, r0 + i, &c, 1);
+            i++;
+        } while (c);
+        ret = r0;
+        break;
+    }
+    case F_STRCHR: {
+        uint32_t i = 0;
+        uint8_t target = (uint8_t)r1;
+
+        for (;; i++) {
+            uint8_t c = g_ld8(s, r0 + i);
+
+            if (c == target) {
+                ret = r0 + i;
+                break;
+            }
+            if (!c) {
+                break;
+            }
+        }
+        break;
+    }
+    case F_STRRCHR: {
+        uint32_t i = 0;
+        uint8_t target = (uint8_t)r1;
+
+        for (;; i++) {
+            uint8_t c = g_ld8(s, r0 + i);
+
+            if (c == target) {
+                ret = r0 + i;
+            }
+            if (!c) {
+                break;
+            }
+        }
+        break;
+    }
+    case F_STRCHRNUL: {
+        uint32_t i = 0;
+        uint8_t target = (uint8_t)r1;
+
+        for (;; i++) {
+            uint8_t c = g_ld8(s, r0 + i);
+
+            if (c == target || !c) {
+                ret = r0 + i;
+                break;
+            }
+        }
+        break;
+    }
     case F_TRACE:
         bthrom_trace(s, a);
         break;
@@ -580,6 +748,7 @@ static const Property bthrom_props[] = {
     DEFINE_PROP_UINT32("hc-base", Best1700BthRomState, hc_base, 0x5FFFF000),
     DEFINE_PROP_UINT32("flash-size", Best1700BthRomState, flash_size,
                        0x800000),
+    DEFINE_PROP_UINT32("rom-rev", Best1700BthRomState, rom_rev, 0),
 };
 
 static void bthrom_class_init(ObjectClass *klass, const void *data)

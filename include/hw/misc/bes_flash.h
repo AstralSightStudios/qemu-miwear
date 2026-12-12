@@ -25,6 +25,7 @@ struct BesFlashState {
     uint8_t *storage;           /* NOR: == storage_mr ram ptr */
     uint32_t size;              /* NOR: logical size (dual-chip view) */
     char *image;                /* NOR: optional backing image (RW) */
+    FILE *nor_fp;               /* NOR: live write-through handle */
     qemu_irq dma_req;           /* DMA request line (level) */
 
     uint32_t regs[0x400 / 4];
@@ -37,6 +38,7 @@ struct BesFlashState {
 
     /* ---- NOR die model ---- */
     bool pp_active;             /* page-program transaction collecting data */
+    bool volatile_sr_en;        /* 0x50 volatile SR write enable */
     uint32_t pp_addr;
     uint32_t pp_total;
     uint8_t sr;                 /* status register S0-S7 (WIP/WEL/BP) */
@@ -64,5 +66,6 @@ struct BesFlashState {
 /* storage backend for XIP mapping in the machine (NOR) */
 MemoryRegion *bes_flash_storage(BesFlashState *s);
 uint8_t *bes_flash_data(BesFlashState *s);
+void bes_flash_sync_range(BesFlashState *s, uint32_t offset, uint32_t len);
 
 #endif

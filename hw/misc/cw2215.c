@@ -32,6 +32,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/timer.h"
 #include "hw/i2c/i2c.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/cw2215.h"
@@ -65,6 +66,7 @@ struct CW2215State {
     uint32_t soc;
     int32_t temp;
     uint32_t soh;
+    int64_t restart_until_ns;
 };
 
 /* the measured values, refreshed from the properties on every read */
@@ -80,6 +82,10 @@ static uint8_t cw2215_reg(CW2215State *s, uint8_t reg)
     case CW_VCELL_H + 1:
         return vcell;
     case CW_SOC_INT:
+        if (s->restart_until_ns &&
+            qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) < s->restart_until_ns) {
+            return 0xFF;
+        }
         return MIN(s->soc, 100);
     case CW_SOC_DECIMAL:
         return 0;
@@ -133,6 +139,12 @@ static int cw2215_send(I2CSlave *i2c, uint8_t data)
         return 0;
     }
     trace_cw2215_write(s->ptr, data);
+    if (s->ptr == CW_MODE_CONFIG && data == 0x00 &&
+        s->regs[CW_MODE_CONFIG] != 0x00) {
+        /* CW221x outputs SOC=0xFF briefly after active restart until first OCV. */
+        s->restart_until_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                              150 * SCALE_MS;
+    }
     s->regs[s->ptr++] = data;
     return 0;
 }
@@ -148,6 +160,7 @@ static void cw2215_reset(DeviceState *dev)
     s->regs[CW_FW_VERSION] = 0x10;
     s->ptr = 0;
     s->ptr_set = false;
+    s->restart_until_ns = 0;
 }
 
 static const Property cw2215_props[] = {
