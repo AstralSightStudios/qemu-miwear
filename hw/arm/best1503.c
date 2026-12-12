@@ -36,6 +36,7 @@
 #include "hw/misc/bes_lcdc.h"
 #include "hw/misc/best1700_dsi.h"
 #include "hw/misc/bes_dma.h"
+#include "hw/misc/bes_codec.h"
 #include "hw/misc/bes_btss.h"
 #include "hw/misc/bes_gpio.h"
 #include "hw/misc/bes_psc.h"
@@ -73,8 +74,10 @@
  * → DMA1 请求线 6（外设表 0x2CCDA924 下标 6，数据口 0x40500008）。 */
 #define BEST1503_DMA0_BASE        0x40120000
 #define BEST1503_DMA1_BASE        0x40130000
+#define BEST1503_CODEC_BASE       0x40300000
 #define BEST1503_DMA0_IRQ         3
 #define BEST1503_DMA1_IRQ         4
+#define BEST1503_CODEC_RX_DMA_REQ 0
 #define BEST1503_FLASH1_DMA_REQ   6
 /* best1502p：DMA1 外设表（p65 0x3C2E1EF8）0b 1c 0d ...，外设 28 在下标 1，
  * 数据口表同下标为 0x40500008 */
@@ -844,6 +847,16 @@ static void best1503_init(MachineState *machine, BesImage *img,
                                     g_str_equal(board->chip, "best1502p") ?
                                     BEST1502P_FLASH1_DMA_REQ :
                                     BEST1503_FLASH1_DMA_REQ));
+        }
+
+        /* 内部 CODEC 模拟麦克风 RX FIFO @0x40300000 → DMA0 请求线 0 */
+        {
+            DeviceState *codec = qdev_new(TYPE_BES_CODEC);
+            sysbus_realize_and_unref(SYS_BUS_DEVICE(codec), &error_fatal);
+            sysbus_mmio_map(SYS_BUS_DEVICE(codec), 0, BEST1503_CODEC_BASE);
+            qdev_connect_gpio_out_named(codec, "dma-rx-req", 0,
+                                        qdev_get_gpio_in_named(dma[0], "dma-req",
+                                            BEST1503_CODEC_RX_DMA_REQ));
         }
     }
 
