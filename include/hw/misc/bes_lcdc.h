@@ -15,4 +15,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BesLcdcState, BES_LCDC)
 void bes_lcdc_panel_dcs(DeviceState *lcdc, uint8_t dcs, const uint8_t *param,
                         unsigned n);
 
+/* true while the panel is out of sleep and displaying */
+bool bes_lcdc_panel_visible(BesLcdcState *s);
+
 #endif

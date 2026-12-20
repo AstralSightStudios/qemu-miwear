@@ -56,6 +56,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/input/hynitron_ts.h"
+#include "hw/misc/bes_lcdc.h"
 #include "ui/input.h"
 #include "trace.h"
 
@@ -128,6 +129,7 @@ struct HynitronTsState {
     uint32_t rx_num;
     uint32_t width;
     uint32_t height;
+    BesLcdcState *lcdc;
 
     /* current transfer */
     uint8_t wbuf[HYN_BUF];
@@ -591,6 +593,13 @@ static void hyn_input_sync(DeviceState *dev)
         }
         return;
     }
+    if (s->lcdc && !bes_lcdc_panel_visible(s->lcdc)) {
+        /* The panel is dark (DISPOFF/SLPIN) but the guest did not put the
+         * controller into gesture sleep. Report a wake gesture for the
+         * press/release pair so a tap on the dark screen still lights it. */
+        hyn_gesture_sync(s, x, y);
+        return;
+    }
     if (s->btn != s->btn_reported) {
         if (s->btn) {
             hyn_push(s, HYN_STATE_DOWN, x, y);
@@ -668,6 +677,7 @@ static const Property hyn_props[] = {
     DEFINE_PROP_UINT32("rx-num", HynitronTsState, rx_num, 24),
     DEFINE_PROP_UINT32("width", HynitronTsState, width, 212),
     DEFINE_PROP_UINT32("height", HynitronTsState, height, 520),
+    DEFINE_PROP_LINK("lcdc", HynitronTsState, lcdc, TYPE_BES_LCDC, BesLcdcState *),
 };
 
 static void hyn_class_init(ObjectClass *klass, const void *data)

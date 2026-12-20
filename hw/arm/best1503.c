@@ -750,6 +750,10 @@ static void best1503_init(MachineState *machine, BesImage *img,
             if (object_property_find(OBJECT(tp), "hyn92xx")) {
                 qdev_prop_set_bit(DEVICE(tp), "hyn92xx", board->touch.hyn92xx);
             }
+            if (object_property_find(OBJECT(tp), "lcdc")) {
+                object_property_set_link(OBJECT(tp), "lcdc", OBJECT(lcdc),
+                                         &error_fatal);
+            }
             i2c_slave_realize_and_unref(tp, i2c_bus[board->touch.bus],
                                         &error_fatal);
             qdev_connect_gpio_out_named(DEVICE(tp), "irq", 0,
