@@ -829,6 +829,9 @@ static uint32_t best1700_bth_rom_rev(const char *image, gsize len)
         if (target == 0x03003044) {
             return 1;
         }
+        if (target == 0x030031d4) {
+            return 2;
+        }
     }
     return 0;
 }

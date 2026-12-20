@@ -189,12 +189,75 @@ static const RomEntry rom_entries_v1[] = {
     { 0x030066fc, ROM_WFI, 0, "hal_sleep_enter" },
 };
 
+/*
+ * Revision-2 BTH mask ROM (observed in q64gl 4.200.084 vela_sensor.bin;
+ * entry points derived from the firmware's 0x03xxxxxx veneers).
+ */
+static const RomEntry rom_entries_v2[] = {
+    { 0x03000440, ROM_HC, F_MEMCHR, "memchr" },
+    { 0x030004e0, ROM_HC, F_MEMCPY, "memcpy" },
+    { 0x03000634, ROM_HC, F_MEMSET, "memset" },
+    { 0x030006e0, ROM_HC, F_MEMMOVE, "memmove" },
+    { 0x0300071c, ROM_HC, F_STRCMP, "strcmp" },
+    { 0x030008d8, ROM_HC, F_STRCPY, "strcpy" },
+    { 0x03000a00, ROM_HC, F_STRLEN, "strlen" },
+    { 0x03000f90, ROM_HC, F_FLASH_GEOMETRY, "hal_norflash_get_geometry" },
+    { 0x03001020, ROM_HC, F_OTHER, "rom_03001020" },
+    { 0x030011a0, ROM_HC, F_OTHER, "rom_030011a0" },
+    { 0x030013f4, ROM_HC, F_OTHER, "rom_030013f4" },
+    { 0x03001410, ROM_HC, F_OTHER, "rom_03001410" },
+    { 0x0300144c, ROM_HC, F_FLASH_SIZE, "hal_norflash_get_size" },
+    { 0x0300145c, ROM_HC, F_OTHER, "hal_norflash_open" },
+    { 0x030019b8, ROM_HC, F_OTHER, "flash_cb_030019b8" },
+    { 0x03001af4, ROM_HC, F_OTHER, "flash_cb_03001af4" },
+    { 0x0300289c, ROM_HC, F_TRACE, "hal_trace_printf" },
+    { 0x03002918, ROM_INT_LOCK, 0, "int_lock" },
+    { 0x03002926, ROM_INT_UNLOCK, 0, "int_unlock" },
+    { 0x03002930, ROM_HC, F_OTHER, "rom_03002930" },
+    { 0x0300293c, ROM_HC, F_OTHER, "rom_0300293c" },
+    { 0x03002960, ROM_HC, F_OTHER, "rom_03002960" },
+    { 0x03002cc0, ROM_INT_LOCK, 0, "lock" },
+    { 0x03002ce8, ROM_INT_UNLOCK, 0, "unlock" },
+    { 0x03002d0c, ROM_RET, 0, "init_a" },
+    { 0x03002d0e, ROM_RET, 0, "init_b" },
+    { 0x03002d72, ROM_HC, F_OTHER, "rom_03002d72" },
+    { 0x03002e2c, ROM_HC, F_XTAL_HZ, "hal_cmu_get_crystal_freq" },
+    { 0x03002e34, ROM_HC, F_SYSTICK_HZ, "hal_sys_timer_systick_hz" },
+    { 0x03002e3c, ROM_HC, F_OTHER, "rom_03002e3c" },
+    { 0x03002e4e, ROM_RET0, 0, "hal_sleep_check" },
+    { 0x03002ea4, ROM_HC, F_OTHER, "rom_03002ea4" },
+    { 0x03002fb4, ROM_TIMER_GET, 0, "hal_sys_timer_get" },
+    { 0x03002fc0, ROM_HC, F_OTHER, "rom_03002fc0" },
+    { 0x03002fcc, ROM_HC, F_DELAY, "hal_sys_timer_delay" },
+    { 0x03002fe0, ROM_HC, F_DELAY, "delay_us" },
+    { 0x0300316c, ROM_HC, F_OTHER, "rom_0300316c" },
+    { 0x030031a0, ROM_HC, F_MS_TO_TICKS, "ms_to_ticks" },
+    { 0x030031d4, ROM_HC, F_US_TO_TICKS, "us_to_ticks" },
+    { 0x03003210, ROM_HC, F_OTHER, "rom_03003210" },
+    { 0x0300482c, ROM_HC, F_OTHER, "rom_0300482c" },
+    { 0x0300499c, ROM_HC, F_OTHER, "norflash_api_register" },
+    { 0x03004d98, ROM_HC, F_OTHER, "rom_03004d98" },
+    { 0x03004df8, ROM_HC, F_OTHER, "rom_03004df8" },
+    { 0x03004e04, ROM_HC, F_OTHER, "rom_03004e04" },
+    { 0x03004e16, ROM_HC, F_OTHER, "rom_03004e16" },
+    { 0x03004e44, ROM_HC, F_OTHER, "rom_03004e44" },
+    { 0x03005030, ROM_HC, F_OTHER, "rom_03005030" },
+    { 0x03006148, ROM_HC, F_SLOW_CALIB, "slow_timer_calib" },
+    { 0x030061b0, ROM_HC, F_DELAY, "delay_us2" },
+    { 0x03006330, ROM_HC, F_OTHER, "cb_03006330" },
+    { 0x030063f0, ROM_WFI, 0, "hal_sleep_enter" },
+};
+
 static const RomEntry *bthrom_entries(const Best1700BthRomState *s,
                                       size_t *count)
 {
     if (s->rom_rev == 1) {
         *count = ARRAY_SIZE(rom_entries_v1);
         return rom_entries_v1;
+    }
+    if (s->rom_rev == 2) {
+        *count = ARRAY_SIZE(rom_entries_v2);
+        return rom_entries_v2;
     }
     *count = ARRAY_SIZE(rom_entries);
     return rom_entries;

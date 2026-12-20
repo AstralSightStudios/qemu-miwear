@@ -147,6 +147,13 @@ static void bes_ispi_tx(BesIspiState *s, uint32_t value, unsigned size)
                             reg == PMU_REG_GPIO_IRQ1)) {
                     v = s->pmu_gpio_isr >>
                         (reg == PMU_REG_GPIO_IRQ1 ? 16 : 0);
+                } else if (ISPI_CS(s) == ISPI_CS_PMU && reg == 0x50) {
+                    /* GPADC conversion ready for all channels */
+                    v |= 0xFF;
+                } else if (ISPI_CS(s) == ISPI_CS_PMU &&
+                           reg >= 0x56 && reg <= 0x5D) {
+                    /* GPADC channel data: mid-scale room-temperature code */
+                    v = 1900;
                 }
                 s->rx = (uint32_t)v << 2;
                 qemu_log_mask(LOG_UNIMP, "bes.ispi: cs%u read reg 0x%03x -> "
