@@ -526,8 +526,16 @@ static const BesBoard bes_boards[] = {
         .panel_x_offset = 0,
         .panel_y_offset = 0,
         .lcd_te_gpio = -1,
-        /* The DCS panel ID is unknown; zero leaves ID reads unanswered. */
-        .dsi_panel_id = 0,
+        .dsi_panel_id = 0x100154,
+        .touch = { .type = TYPE_RAYDIUM_TS, .bus = 0, .addr = 0x39, .irq_gpio = 75, .reset_gpio = -1, .part_no = 0x070E4100 },
+        .gauge = { TYPE_CW2215, 3, 0x64, -1 },
+        .charger = { TYPE_SGM41551, 3, 0x6B, -1 },
+        .battery = { .pmu_ac_on = true },
+        .gpadc_mv = { [2] = 250, [3] = 250, [5] = 250, [6] = 800 },
+        .keys = {
+            { "home", Q_KEY_CODE_HOME, 114, true },
+            { "down", Q_KEY_CODE_PGDN, 164, true },
+        },
     },
     {
         .name = "r62",

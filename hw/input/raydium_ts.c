@@ -75,6 +75,7 @@ struct RaydiumTsState {
     /* properties */
     uint32_t width;
     uint32_t height;
+    uint32_t fw_version;
 
     /* I2C state */
     uint8_t write_buf[16];
@@ -84,6 +85,10 @@ struct RaydiumTsState {
     bool is_extended;
     uint8_t read_idx;
     bool reading_report;
+    bool mcu_held;
+    uint8_t fw_state_214;
+    uint32_t reg_20000000;
+    uint32_t reg_40000000;
 
     /* event queue */
     RaydiumEvent q[RAYDIUM_QUEUE];
@@ -201,7 +206,34 @@ static int raydium_ts_send(I2CSlave *i2c, uint8_t data)
                       (s->write_buf[2] << 8) |
                       (s->write_buf[3] << 16) |
                       (s->write_buf[4] << 24);
+        if (s->reg_addr == 0x40000004) {
+            s->mcu_held = true;
+            s->fw_state_214 = 0x82;
+        }
         trace_raydium_ts_write(s->reg_addr, 0);
+    } else if (s->is_extended && s->write_len == 10) {
+        uint32_t val = s->write_buf[6] |
+                       (s->write_buf[7] << 8) |
+                       (s->write_buf[8] << 16) |
+                       (s->write_buf[9] << 24);
+        if (s->reg_addr == 0x20000000) {
+            s->reg_20000000 = val;
+        } else if (s->reg_addr == 0x20000204 && (val & 0xFF) == 0x01) {
+            s->fw_state_214 = 0xFF;
+        } else if (s->reg_addr == 0x20000214) {
+            if ((val & 0xFF) == 0xA8) {
+                s->fw_state_214 = 0x82;
+            }
+        } else if (s->reg_addr == 0x20000218 && (val & 0xFF) == 0x01) {
+            if (s->fw_state_214 == 0x82) {
+                s->fw_state_214 = 0x81;
+            }
+        } else if (s->reg_addr == 0x40000000) {
+            s->reg_40000000 = val;
+        } else if (s->reg_addr == 0x50000918 && (val & 0x10)) {
+            s->mcu_held = false;
+        }
+        trace_raydium_ts_write(s->reg_addr, val);
     }
     return 0;
 }
@@ -244,12 +276,34 @@ static uint8_t raydium_ts_recv(I2CSlave *i2c)
             }
             break;
         case 0x50000918:
-            /* firmware state: bit 14 = running, reports available */
-            byte = s->read_idx == 1 ? 0x40 : 0x00;
+            /* firmware state: bit 14 = running, bit 13 = MCU held */
+            byte = s->read_idx == 1 ? (0x40 | (s->mcu_held ? 0x20 : 0x00)) : 0x00;
+            break;
+        case 0x20000000:
+            byte = s->read_idx < 4 ? (s->reg_20000000 >> (s->read_idx * 8)) & 0xFF : 0x00;
+            break;
+        case 0x20000208:
+            byte = s->read_idx == 0 ? 0x02 : 0x00;
+            break;
+        case 0x2000020C:
+            byte = s->read_idx == 0 ? 0x06 : 0x00;
+            break;
+        case 0x20000210:
+            byte = s->read_idx == 0 ? 0xA8 : 0x00;
+            break;
+        case 0x20000214:
+            byte = s->read_idx == 0 ? (s->fw_state_214 ? s->fw_state_214 : 0xFF) : 0x00;
+            break;
+        case 0x40000000:
+            byte = s->read_idx < 4 ? (s->reg_40000000 >> (s->read_idx * 8)) & 0xFF : 0x00;
             break;
         case 0x5000093C:
             /* calibration (CC) data present */
             byte = s->read_idx == 0 ? 0x01 : 0x00;
+            break;
+        case 0x5000094C:
+            /* PRAM CRC status: byte 3 == 0x80 means CRC calculation done */
+            byte = s->read_idx == 3 ? 0x80 : 0x00;
             break;
         default:
             byte = 0;
@@ -259,14 +313,8 @@ static uint8_t raydium_ts_recv(I2CSlave *i2c)
     } else {
         switch (s->reg8) {
         case 0x06:
-            /* Firmware version: 0x000F1804 */
-            switch (s->read_idx) {
-            case 0: byte = 0x04; break;
-            case 1: byte = 0x18; break;
-            case 2: byte = 0x0F; break;
-            case 3: byte = 0x00; break;
-            default: byte = 0x00; break;
-            }
+            /* Firmware version (little-endian 32-bit, default 0x000F1804) */
+            byte = s->read_idx < 4 ? (s->fw_version >> (s->read_idx * 8)) & 0xFF : 0x00;
             break;
         case 0x08:
             /* Display resolution: width, height */
@@ -425,6 +473,7 @@ static void raydium_ts_init(Object *obj)
 static const Property raydium_ts_props[] = {
     DEFINE_PROP_UINT32("width", RaydiumTsState, width, 466),
     DEFINE_PROP_UINT32("height", RaydiumTsState, height, 466),
+    DEFINE_PROP_UINT32("part-no", RaydiumTsState, fw_version, 0x000F1804),
 };
 
 static void raydium_ts_class_init(ObjectClass *klass, const void *data)

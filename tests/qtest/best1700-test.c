@@ -125,7 +125,7 @@ static void assert_zero_panel_id_does_not_answer(QTestState *qts,
     g_assert_cmphex(irq & DSI_IRQ_RX_COUNT, ==, 0);
 }
 
-static void test_q64gl_preview_geometry_unknown_panel_id(void)
+static void test_q64gl_preview_geometry_wxn_panel(void)
 {
     QTestState *qts = start_best1700("q64gl");
     char *lcdc_path;
@@ -140,9 +140,43 @@ static void test_q64gl_preview_geometry_unknown_panel_id(void)
     g_assert_cmpstr(lcdc_path, ==, LCDC_QOM_ID_PATH);
     g_assert_cmpstr(dsi_path, ==, DSI_QOM_ID_PATH);
     assert_geometry(qts, lcdc_path, 408, 480, 0, 0);
-    assert_zero_panel_id_does_not_answer(qts, dsi_path);
+    /* Q64GL panel probe: panel.ic.RM6D031_WXN reads DA/DB/DC = 54/01/10. */
+    g_assert_cmphex(qtest_qom_get_uint32(qts, dsi_path, "panel-id"),
+                    ==, 0x100154);
+    const uint8_t id[] = { 0x54, 0x01, 0x10 };
+    for (unsigned i = 0; i < G_N_ELEMENTS(id); ++i) {
+        qtest_writel(qts, DSI_BASE + DSI_IRQ, DSI_IRQ_RX_DONE);
+        qtest_writel(qts, DSI_BASE + DSI_TX_HDR, 0x00000137);
+        qtest_writel(qts, DSI_BASE + DSI_TX_CTRL, 0x0005E104);
+        qtest_writel(qts, DSI_BASE + DSI_TX_HDR, ((0xDA + i) << 8) | 0x06);
+        qtest_writel(qts, DSI_BASE + DSI_TX_CTRL, 0x0005E106);
+        g_assert_cmphex(qtest_readl(qts, DSI_BASE + DSI_IRQ) & 0xFF, ==, 0);
+        g_assert_cmphex(qtest_readl(qts, DSI_BASE + DSI_IRQ) & 0xFF, ==, 0x21);
+        g_assert_cmphex(qtest_readl(qts, DSI_BASE + DSI_IRQ) & 0xFF, ==, id[i]);
+    }
     g_free(lcdc_path);
     g_free(dsi_path);
+    qtest_quit(qts);
+}
+
+static void test_q64gl_keys_start_released(void)
+{
+    QTestState *qts = start_best1700("q64gl");
+    char *keys_path;
+    QDict *response;
+
+    if (!qts) {
+        return;
+    }
+    keys_path = qom_find_child_path(qts, "gpio-keys");
+    response = qtest_qmp(qts,
+        "{ 'execute': 'qom-get', 'arguments': { 'path': %s, "
+        "'property': 'active-low' } }", keys_path);
+    g_assert_true(qdict_haskey(response, "return"));
+    /* Both wired Q64GL keys are active-low and idle high. */
+    g_assert_cmpuint(qdict_get_uint(response, "return"), ==, 3);
+    qobject_unref(response);
+    g_free(keys_path);
     qtest_quit(qts);
 }
 
@@ -197,8 +231,10 @@ static void test_q63_cw2215_default_state(void)
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
-    qtest_add_func("/best1700/q64gl/preview-geometry-unknown-panel-id",
-                   test_q64gl_preview_geometry_unknown_panel_id);
+    qtest_add_func("/best1700/q64gl/preview-geometry-wxn-panel",
+                   test_q64gl_preview_geometry_wxn_panel);
+    qtest_add_func("/best1700/q64gl/keys-start-released",
+                   test_q64gl_keys_start_released);
     qtest_add_func("/best1700/q63/geometry-and-zero-panel-id",
                    test_q63_geometry_and_zero_panel_id);
     qtest_add_func("/best1700/q63/cw2215-default-state",
