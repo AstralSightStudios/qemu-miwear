@@ -62,4 +62,7 @@ bool bes_pmu_pwrkey_pressed(BesPmuState *s);
 /* drive a GPADC channel's input (battery divider, VBUS sense, ...) */
 void bes_pmu_set_gpadc_uv(BesPmuState *s, unsigned ch, uint32_t uv);
 
+/* GPADC input (uV) to the PMU's 16-bit conversion code */
+uint16_t bes_pmu_gpadc_code(uint32_t uv);
+
 #endif

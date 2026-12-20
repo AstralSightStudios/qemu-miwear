@@ -832,8 +832,33 @@ static uint32_t best1700_bth_rom_rev(const char *image, gsize len)
         if (target == 0x030031d4) {
             return 2;
         }
+        if (target == 0x03002fe0) {
+            return 3;
+        }
     }
     return 0;
+}
+
+/* Count firmware veneer targets that have no stub in the selected ROM table. */
+static uint32_t best1700_bth_unmapped_veneers(const char *image, gsize len,
+                                              uint32_t rom_rev)
+{
+    uint32_t missing = 0;
+    gsize i;
+
+    for (i = 0; i + 8 <= len; i += 2) {
+        uint32_t target;
+
+        if (ldl_le_p(image + i) != 0xF000F85F) {
+            continue;
+        }
+        target = ldl_le_p(image + i + 4) & ~1u;
+        if (target >= 0x03000000 && target < 0x03010000 &&
+            !best1700_bthrom_has_entry(rom_rev, target)) {
+            missing++;
+        }
+    }
+    return missing;
 }
 
 /* BTHC0 与它的 NOR（见宏注释）；无 sensor 镜像则都不建 */
@@ -848,7 +873,7 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     GError *gerr = NULL;
     DeviceState *fc, *bth, *rom;
     MemoryRegion *storage;
-    uint32_t flash_size, jedec_id, rom_rev;
+    uint32_t flash_size, jedec_id, rom_rev, unmapped_veneers;
 
     if (!path) {
         warn_report("best1700: no sensor hub image (vela_sensor.bin); "
@@ -869,6 +894,11 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     }
     jedec_id = flash_size <= 0x400000 ? 0xC86016 : 0xC86017;
     rom_rev = best1700_bth_rom_rev(image, len);
+    unmapped_veneers = best1700_bth_unmapped_veneers(image, len, rom_rev);
+    if (unmapped_veneers) {
+        warn_report("best1700: %s has %u BTH veneer targets without ROM revision %u stubs",
+                    path, unmapped_veneers, rom_rev);
+    }
 
     fc = qdev_new(TYPE_BES_FLASH);
     qdev_prop_set_uint32(fc, "size", flash_size);
@@ -903,10 +933,12 @@ static void best1700_bth_init(MachineState *machine, MemoryRegion *sysmem,
     /* BTH 掩膜 ROM 的替身（best1700_bthrom.c），只在本核视图里；其
      * hypercall 窗口放在外设区（固件开 MPU 后 ROM 之外的空洞不可访问） */
     rom = qdev_new(TYPE_BEST1700_BTHROM);
+    qdev_set_id(rom, g_strdup("best1700-bthrom"), &error_fatal);
     object_property_set_link(OBJECT(rom), "memory", OBJECT(&view),
                              &error_fatal);
     qdev_prop_set_uint32(rom, "flash-size", flash_size);
     qdev_prop_set_uint32(rom, "rom-rev", rom_rev);
+    qdev_prop_set_uint32(rom, "unmapped-veneers", unmapped_veneers);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(rom), &error_fatal);
     memory_region_add_subregion_overlap(&view, 0x03000000,
         sysbus_mmio_get_region(SYS_BUS_DEVICE(rom), 0), 1);
@@ -1403,15 +1435,22 @@ static void best1700_init(MachineState *machine, BesImage *img,
     }
 
     /* 板上的触摸控制器：报点坐标系 = 面板尺寸，中断脚接 GPIO */
+    DeviceState *touch = NULL;
     if (board->touch.type) {
         I2CSlave *tp = i2c_slave_new(board->touch.type,
                                      board->touch.addr);
 
+        touch = DEVICE(tp);
         qdev_prop_set_uint32(DEVICE(tp), "width", board->panel_width);
         qdev_prop_set_uint32(DEVICE(tp), "height", board->panel_height);
         if (object_property_find(OBJECT(tp), "part-no") &&
             board->touch.part_no) {
             qdev_prop_set_uint32(DEVICE(tp), "part-no", board->touch.part_no);
+        }
+        if (object_property_find(OBJECT(tp), "fw-version") &&
+            board->touch.fw_version) {
+            qdev_prop_set_uint32(DEVICE(tp), "fw-version",
+                                 board->touch.fw_version);
         }
         if (object_property_find(OBJECT(tp), "hyn92xx")) {
             qdev_prop_set_bit(DEVICE(tp), "hyn92xx", board->touch.hyn92xx);
@@ -1494,6 +1533,10 @@ static void best1700_init(MachineState *machine, BesImage *img,
                               qdev_get_gpio_in_named(dsi, "te", 0));
         qdev_connect_gpio_out_named(lcdc, "te", 0,
                                     qdev_get_gpio_in(te_split, 0));
+        if (touch && object_property_find(OBJECT(touch), "lcdc")) {
+            object_property_set_link(OBJECT(touch), "lcdc", OBJECT(lcdc),
+                                     &error_fatal);
+        }
     }
 
     /* ---- GPU（见宏注释） ---- */
@@ -1697,6 +1740,19 @@ static void best1700_init(MachineState *machine, BesImage *img,
 
     /* ---- ISPI 主控 @0x4000A000（q63 实证，见上方宏注释） ---- */
     DeviceState *ispi = qdev_new(TYPE_BES_ISPI);
+    {
+        bool gpadc_wired = false;
+        int i;
+
+        for (i = 0; i < ARRAY_SIZE(board->gpadc_mv); i++) {
+            gpadc_wired |= board->gpadc_mv[i] != 0;
+        }
+        for (i = 0; gpadc_wired && i < ARRAY_SIZE(board->gpadc_mv); i++) {
+            g_autofree char *prop = g_strdup_printf("gpadc-ch%d-mv", i);
+
+            qdev_prop_set_uint32(ispi, prop, board->gpadc_mv[i]);
+        }
+    }
 
     sysbus_realize_and_unref(SYS_BUS_DEVICE(ispi), &error_fatal);
     best1700_map(SYS_BUS_DEVICE(ispi), 0, BEST1700_ISPI_BASE);

@@ -747,6 +747,11 @@ static void best1503_init(MachineState *machine, BesImage *img,
                 qdev_prop_set_uint32(DEVICE(tp), "reg-version",
                                      board->touch.fw_version);
             }
+            if (object_property_find(OBJECT(tp), "fw-version") &&
+                board->touch.fw_version) {
+                qdev_prop_set_uint32(DEVICE(tp), "fw-version",
+                                     board->touch.fw_version);
+            }
             if (object_property_find(OBJECT(tp), "hyn92xx")) {
                 qdev_prop_set_bit(DEVICE(tp), "hyn92xx", board->touch.hyn92xx);
             }

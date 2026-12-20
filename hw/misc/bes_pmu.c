@@ -120,7 +120,7 @@ static void bes_pmu_wdt_reload(BesPmuState *s)
 #define GPADC_HV_MV     1050
 #define GPADC_HV_CODE   20816
 
-static uint16_t bes_gpadc_code(uint32_t uv)
+uint16_t bes_pmu_gpadc_code(uint32_t uv)
 {
     int64_t code = GPADC_LV_CODE +
         ((int64_t)uv - GPADC_LV_MV * 1000) * (GPADC_HV_CODE - GPADC_LV_CODE) /
@@ -251,7 +251,7 @@ static void bes_pmu_exec(BesPmuState *s, uint32_t cmd)
                   bes_pmu_chg_masked(s);
         } else if (dev == BES_ISPI_DEV_PMU && page == 0 &&
                    off >= 0x56 && off <= 0x5D) {
-            val = bes_gpadc_code(s->gpadc_uv[off - 0x56]);
+            val = bes_pmu_gpadc_code(s->gpadc_uv[off - 0x56]);
         } else {
             val = s->regs[dev][page][off];
         }

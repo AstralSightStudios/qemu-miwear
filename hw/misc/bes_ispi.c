@@ -89,6 +89,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/bes_ispi.h"
+#include "hw/misc/bes_pmu.h"
 
 #define ISPI_OFF_STATUS       0x00
 #define ISPI_OFF_CTRL         0x04
@@ -109,6 +110,18 @@
 #define PMU_REG_GPIO_GROUP    0xBE    /* + group offset: clear, enable */
 
 static const uint8_t pmu_gpio_group_off[4] = { 0, 6, 11, 17 };
+
+static bool bes_ispi_gpadc_wired(const BesIspiState *s)
+{
+    unsigned i;
+
+    for (i = 0; i < ARRAY_SIZE(s->gpadc_mv); i++) {
+        if (s->gpadc_mv[i]) {
+            return true;
+        }
+    }
+    return false;
+}
 
 static void bes_ispi_pmu_irq_update(BesIspiState *s)
 {
@@ -147,13 +160,16 @@ static void bes_ispi_tx(BesIspiState *s, uint32_t value, unsigned size)
                             reg == PMU_REG_GPIO_IRQ1)) {
                     v = s->pmu_gpio_isr >>
                         (reg == PMU_REG_GPIO_IRQ1 ? 16 : 0);
-                } else if (ISPI_CS(s) == ISPI_CS_PMU && reg == 0x50) {
+                } else if (ISPI_CS(s) == ISPI_CS_PMU && reg == 0x50 &&
+                           bes_ispi_gpadc_wired(s)) {
                     /* GPADC conversion ready for all channels */
                     v |= 0xFF;
                 } else if (ISPI_CS(s) == ISPI_CS_PMU &&
-                           reg >= 0x56 && reg <= 0x5D) {
-                    /* GPADC channel data: mid-scale room-temperature code */
-                    v = 1900;
+                           reg >= 0x56 && reg <= 0x5D &&
+                           bes_ispi_gpadc_wired(s)) {
+                    unsigned ch = reg - 0x56;
+
+                    v = bes_pmu_gpadc_code(s->gpadc_mv[ch] * 1000);
                 }
                 s->rx = (uint32_t)v << 2;
                 qemu_log_mask(LOG_UNIMP, "bes.ispi: cs%u read reg 0x%03x -> "
@@ -311,6 +327,17 @@ static void bes_ispi_pwr_key(void *opaque, int n, int level)
     BES_ISPI(opaque)->pwr_key = !level;
 }
 
+static const Property bes_ispi_props[] = {
+    DEFINE_PROP_UINT32("gpadc-ch0-mv", BesIspiState, gpadc_mv[0], 0),
+    DEFINE_PROP_UINT32("gpadc-ch1-mv", BesIspiState, gpadc_mv[1], 0),
+    DEFINE_PROP_UINT32("gpadc-ch2-mv", BesIspiState, gpadc_mv[2], 0),
+    DEFINE_PROP_UINT32("gpadc-ch3-mv", BesIspiState, gpadc_mv[3], 0),
+    DEFINE_PROP_UINT32("gpadc-ch4-mv", BesIspiState, gpadc_mv[4], 0),
+    DEFINE_PROP_UINT32("gpadc-ch5-mv", BesIspiState, gpadc_mv[5], 0),
+    DEFINE_PROP_UINT32("gpadc-ch6-mv", BesIspiState, gpadc_mv[6], 0),
+    DEFINE_PROP_UINT32("gpadc-ch7-mv", BesIspiState, gpadc_mv[7], 0),
+};
+
 static void bes_ispi_realize(DeviceState *dev, Error **errp)
 {
     BesIspiState *s = BES_ISPI(dev);
@@ -330,6 +357,7 @@ static void bes_ispi_class_init(ObjectClass *klass, const void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = bes_ispi_realize;
+    device_class_set_props(dc, bes_ispi_props);
     device_class_set_legacy_reset(dc, bes_ispi_reset);
 }
 

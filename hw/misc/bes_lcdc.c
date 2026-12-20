@@ -363,26 +363,6 @@ static void bes_lcdc_compose(BesLcdcState *s)
                 lx >= ow) {
                 continue;
             }
-            /* Skip unrendered double-buffer flips (e.g. q64gl fb1) that are
-             * all-zero at sample points when gram already holds a frame. */
-            if (l == 0 && y == ly && lh >= 400 && lw >= 300) {
-                uint32_t fb_base = lcdc_reg(s, r->fb);
-                uint32_t s0 = 0, s1 = 0, s2 = 0;
-                address_space_read(&address_space_memory,
-                                   fb_base + (lh / 4) * stride + (lw / 2) * bpp,
-                                   MEMTXATTRS_UNSPECIFIED, &s0, 3);
-                address_space_read(&address_space_memory,
-                                   fb_base + (lh / 2) * stride + (lw / 2) * bpp,
-                                   MEMTXATTRS_UNSPECIFIED, &s1, 3);
-                address_space_read(&address_space_memory,
-                                   fb_base + (3 * lh / 4) * stride + (lw / 2) * bpp,
-                                   MEMTXATTRS_UNSPECIFIED, &s2, 3);
-                if (!s0 && !s1 && !s2 && s->gram[s->panel_h / 2 * s->panel_w + s->panel_w / 2]) {
-                    g_free(src);
-                    g_free(line);
-                    return;
-                }
-            }
             x0 = lx;
             x1 = MIN(lx + lw, ow);
             address_space_read(&address_space_memory,

@@ -473,7 +473,7 @@ static void raydium_ts_init(Object *obj)
 static const Property raydium_ts_props[] = {
     DEFINE_PROP_UINT32("width", RaydiumTsState, width, 466),
     DEFINE_PROP_UINT32("height", RaydiumTsState, height, 466),
-    DEFINE_PROP_UINT32("part-no", RaydiumTsState, fw_version, 0x000F1804),
+    DEFINE_PROP_UINT32("fw-version", RaydiumTsState, fw_version, 0x000F1804),
 };
 
 static void raydium_ts_class_init(ObjectClass *klass, const void *data)

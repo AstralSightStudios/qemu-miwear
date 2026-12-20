@@ -44,7 +44,7 @@ typedef struct BesBoardI2C {
     bool hyn92xx;               /* true = Hynitron hyn92xx driver, false = Xiaomi cst92xx */
     uint32_t part_no;           /* touch IC part number / Zinitix
                                  * hardware id (0 = default) */
-    uint32_t fw_version;        /* Zinitix register version (0 = default) */
+    uint32_t fw_version;        /* touch firmware version property (0 = default) */
 } BesBoardI2C;
 
 /* how the firmware's soft gauge reads its VBAT -> charge table */

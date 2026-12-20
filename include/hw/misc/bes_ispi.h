@@ -34,6 +34,7 @@ struct BesIspiState {
     uint32_t pmu_gpio_in;       /* PMU GPIO input levels, survive reset */
     bool ac_on;                 /* VBUS at the PMU's AC_ON detector */
     bool pwr_key;               /* PMU reg 0x5E bit 9 (hal_gpio 164) */
+    uint32_t gpadc_mv[8];       /* GPADC channel inputs (mV), board wiring */
     uint32_t pmu_gpio_isr;      /* PMU GPIO interrupt status */
     qemu_irq pmu_irq;           /* the PMU's interrupt line */
 };

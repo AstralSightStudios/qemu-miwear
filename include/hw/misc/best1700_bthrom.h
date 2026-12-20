@@ -24,9 +24,12 @@ struct Best1700BthRomState {
     uint32_t hc_base;
     uint32_t flash_size;
     uint32_t rom_rev;
+    uint32_t unmapped_veneers;
 
     uint32_t args;              /* set by the dispatcher's STRD */
     GString *line;              /* trace output not yet ended by '\n' */
 };
+
+bool best1700_bthrom_has_entry(uint32_t rom_rev, uint32_t addr);
 
 #endif
